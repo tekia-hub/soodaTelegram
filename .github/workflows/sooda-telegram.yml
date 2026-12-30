@@ -1,0 +1,39 @@
+name: Sooda Telegram Posts
+
+on:
+  schedule:
+    - cron: "10 5 * * 0-3,6"   # 08:40 Tehran — گزارش پیش‌بازار
+    - cron: "45 9 * * 0-3,6"   # 13:15 Tehran — جمع‌بندی بازار
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "نوع پست"
+        required: true
+        default: morning
+        type: choice
+        options: [morning, closing]
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: |
+          pip install requests playwright
+          python -m playwright install chromium --with-deps
+      - name: Post to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
+        run: |
+          MODE="${{ github.event.inputs.mode || 'auto' }}"
+          if [ "$MODE" = "auto" ]; then
+            H=$(date -u +%H)
+            if [ "$H" -lt 9 ]; then MODE=morning; else MODE=closing; fi
+          fi
+          echo "mode: $MODE"
+          python telegram/sooda_post.py "$MODE"
