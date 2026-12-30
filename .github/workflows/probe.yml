@@ -1,0 +1,10 @@
+name: Probe sources
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s -o /dev/null -w "shakhesban: %{http_code} (%{time_total}s)\n" --max-time 20 -H "User-Agent: Mozilla/5.0" https://www.shakhesban.com/markets/stock
+          curl -s -o /dev/null -w "tgju: %{http_code} (%{time_total}s)\n" --max-time 20 -H "User-Agent: Mozilla/5.0" https://www.tgju.org/profile/bourse
+          curl -s --max-time 20 -H "User-Agent: Mozilla/5.0" https://www.shakhesban.com/markets/stock | grep -c 'data-symbol' || echo "0 rows"

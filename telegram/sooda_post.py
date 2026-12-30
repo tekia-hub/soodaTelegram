@@ -84,6 +84,34 @@ def gregorian_to_jalali(gy: int, gm: int, gd: int):
     return jy, jm, jd
 
 
+def fetch_shakhesban(limit: int = 100) -> list:
+    """۱۰۰ سهم برتر شاخصبان: نماد، نام، قیمت پایانی، درصد تغییر، حجم، ارزش."""
+    import re as _re
+    url = "https://www.shakhesban.com/markets/stock"
+    req = urllib.request.Request(url, headers=UA)
+    html = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "ignore")
+    rows = _re.findall(r'<tr[^>]*data-symbol="([^"]+)"[^>]*>(.*?)</tr>', html, _re.S)
+    out = []
+    for sym, body in rows:
+        tds = _re.findall(r'<td[^>]*>(.*?)</td>', body, _re.S)
+        c = [_re.sub(r'<[^>]+>|<!-- -->|\xa0', '', t).strip() for t in tds]
+        if len(c) < 15 or c[1] == "": continue
+        try:
+            pct = float(c[9].replace(",", ""))
+            last = float(c[4].replace(",", ""))
+        except ValueError:
+            continue
+        if abs(pct) > 25:   # حذف تازه‌واری‌ها و نمادهای پایه (جهش غیرعادی مثل IPO)
+            continue
+        out.append({
+            "sym": sym, "name": c[1], "last": c[4],
+            "pct": pct, "vol": c[11], "val": c[12],
+        })
+    if len(out) < 10:
+        raise RuntimeError(f"shakhesban: داده ناقص ({len(out)} سهم)")
+    return out
+
+
 def build_data(mode: str, data: dict) -> dict:
     """دیتای قالب + متن پست را می‌سازد."""
     import datetime
@@ -125,9 +153,25 @@ def build_data(mode: str, data: dict) -> dict:
                 f" — ارزش شاخص: <em>{short(b['price'])}</em> واحد. جزئیات و تحلیل کامل در ویدئوی جمع‌بندی.")
         cta = "ویدئو به‌زودی"
 
+    # ---- نمادهای برتر روز از شاخصبان ----
+    stocks = []
+    try:
+        all_stocks = fetch_shakhesban()
+        top = sorted(all_stocks, key=lambda x: -x["pct"])[:5]
+        worst = sorted(all_stocks, key=lambda x: x["pct"])[:3]
+        day_word = "دیروز" if mode == "morning" else "امروز"
+        stocks = {
+            "day": day_word,
+            "top": [{"sym": t["sym"], "name": t["name"], "pct": f"{t['pct']:+.2f}"} for t in top],
+            "worst": [{"sym": t["sym"], "name": t["name"], "pct": f"{t['pct']:+.2f}"} for t in worst],
+        }
+    except Exception as e:
+        print("shakhesban failed (پست بدون نمادها ادامه می‌یابد):", e)
+        stocks = None
+
     return {
         "mode": mode, "date": date_txt, "kpis": kpis,
-        "note": note, "cta": cta,
+        "note": note, "cta": cta, "stocks": stocks,
     }
 
 
@@ -154,8 +198,12 @@ def caption(mode: str, data: dict) -> str:
         head = "☀️ گزارش پیش‌بازار سودا\nشاخص دیروز، دلار، طلا و نفت را ببینید و با اطلاعات وارد بازار شوید."
     else:
         head = "📊 جمع‌بندی بازار امروز سودا"
-    lines = [
-        head, "",
+    lines = [head, ""]
+    if DATA_EXTRA.get("stocks"):
+        top = DATA_EXTRA["stocks"]["top"][:5]
+        movers = " | ".join(f"{t['sym']} ({fa_digits(t['pct'])}٪)" for t in top)
+        lines += [f"🚀 برترین‌های امروز: {movers}", ""]
+    lines += [
         f"🔺 شاخص کل: {fa_digits(b['price'])} ({fa_digits(b['chg'])}٪)",
         f"💵 دلار: {fa_digits(d['price'])} ریالی ({fa_digits(d['chg'])}٪)",
         f"🥇 انس طلا: {fa_digits(g['price'])} دلار ({fa_digits(g['chg'])}٪)",
@@ -168,6 +216,9 @@ def caption(mode: str, data: dict) -> str:
     ]
     text = "\n".join(lines)
     return text[:1000]
+
+
+DATA_EXTRA = {}
 
 
 def send(png: Path, cap: str) -> dict:
@@ -191,6 +242,7 @@ def main() -> None:
     preview = "--preview" in sys.argv
     data = fetch_tgju()
     d = build_data(mode, data)
+    globals()["DATA_EXTRA"] = {"stocks": d.get("stocks")}
     png = Path(__file__).resolve().parent / f"preview-{mode}.png"
     render(d, png)
     print("rendered:", png)
